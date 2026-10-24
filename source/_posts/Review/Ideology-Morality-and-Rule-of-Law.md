@@ -2,7 +2,11 @@
 title: Ideology, Morality and Rule of Law
 date: 2026-06-24 11:05:09
 tags:
+  - Review
+  - Ideology and Morality
 archive: true
+categories:
+  - Review
 ---
 
 # 思想道德与法治 复习

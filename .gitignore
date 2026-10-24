@@ -1,3 +1,8 @@
 .DS_Store
 source/.DS_Store
 source/_posts/.DS_Store
+
+# AI 工具会话状态目录
+.mimosa/
+.v2c/
+.video_agent/

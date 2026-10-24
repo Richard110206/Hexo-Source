@@ -2,6 +2,8 @@
 title: Probability Theory
 date: 2025-09-04 12:54:45
 tags:
+  - Review
+  - Probability Theory
 archive: true
 math: true
 category: Review

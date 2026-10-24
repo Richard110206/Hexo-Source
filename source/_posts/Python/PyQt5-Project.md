@@ -1,8 +1,10 @@
 ---
 title: PyQt5 Project
 date: 2025-10-15 15:37:27
-tags: [updating]
+tags: [Python, PyQt5, updating]
 archive: true
+categories:
+  - Python
 ---
 
 &emsp;&emsp;经过过去一年的学习，踩过的无数的坑告诉我单单学习语法是远远不够的，看似知识点面面俱到，实则之间功能的使用难以串联起来，且一段时间后便会大幅遗忘，所以现在我打算以项目驱动的方式进行学习，在完成简单项目的过程中对代码进行梳理和学习！

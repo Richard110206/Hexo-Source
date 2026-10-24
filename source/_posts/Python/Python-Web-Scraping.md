@@ -1,22 +1,23 @@
 ---
 title: Python Web Scraping
 date: 2025-10-12 17:04:53
-description: A practical guide to Python web scraping with requests and BeautifulSoup, featuring real-world examples.
+description: A practical guide to Python web scraping with requests and BeautifulSoup, featuring real-world examples and dynamic page scraping with Selenium and Playwright.
 tags: [updating]
 index_img: https://github.com/Richard110206/Blog-image/blob/main/cover/Web%20Scraping.png?raw=true
 category: Python
 category_bar: true
 ---
 
-### Python 爬虫
-浏览器向服务器发送 http 请求，服务器返回 http 响应，`requests`库可以帮助我们在 python 中发送 http 请求
+### 静态页面爬取
+
+浏览器访问网页的本质，是向服务器发送一个 HTTP 请求，服务器收到后返回 HTTP 响应（也就是我们在浏览器里看到的页面内容）。Python 的 `requests` 库让我们能用代码完成同样的过程。
 ```python
 import requests
 response=requests.get('https://sighingfield.tech/')
 print(response)
 print(response.status_code)
 ```
-对于服务器的响应结果会返回不同的**状态码**：
+服务器返回响应时会附带一个**状态码**，用来表示请求的处理结果：
 |状态码|含义|
 |:-:|:-:|
 |2xx|请求成功|
@@ -25,21 +26,21 @@ print(response.status_code)
 ```text
 <Response [200]>
 200
-# 这里表示响应成功
+# 状态码 200 表示请求成功
 ```
 所以我们可以根据**状态码的范围**判断请求是否成功：
 ```python
 import requests
 response=requests.get('https://sighingfield.tech/')
 if response.status_code>=200 and response.status_code<400:
-    print("请求成功") # 获取相应内容
-elif  response.status_code>=400 and response.status_code<500:
+    print("请求成功") # 获取响应内容
+elif response.status_code>=400 and response.status_code<500:
     print("请求失败，客户端错误")
 elif response.status_code >=500:
     print("请求失败，服务器错误")
 ```
 
-相比于范围判断较为繁琐，我们可以直接使用`response.ok`判断请求是否成功： 
+上面这种范围判断其实有点繁琐，更简单的做法是直接用 `response.ok`：当状态码在 200~399 之间时它返回 `True`，否则返回 `False`。
 ```python
 import requests
 response=requests.get('https://sighingfield.tech/')
@@ -49,9 +50,9 @@ else:
     print("请求失败")
 ```
 
-这里我们的请求头是默认的，但是也可以**自定义请求头**：这样的好处是可以帮助我们将爬虫程序**伪装成正常的浏览器**，从而防止服务器拒绝访问。（有些服务器只想服务于真正的用户，会根据`User-Agent`判断是否为浏览器）
+前面这几次请求用的都是默认请求头，但 `requests` 也允许我们**自定义请求头**。这样做最大的好处是可以把爬虫程序**伪装成正常浏览器**，避免被服务器识别为机器人而拒绝访问——有些服务器会通过请求头里的 `User-Agent` 字段判断请求方是不是真实浏览器，只服务于「真人用户」。
 {%note info%}
-请求头可以通过在浏览器网页中**鼠标右键**进入“检查”->“网络”->将 “User-Agent” 冒号后的字符串复制下来
+**如何获取 User-Agent**：在浏览器中打开任意网页 → 右键「检查」（或直接按 `F12`）→ 切换到「网络 / Network」面板 → 任选一条请求，把请求头中 `User-Agent:` 后面的那串字符串复制出来即可。
 {%endnote%}
 ```python
 import requests
@@ -61,7 +62,7 @@ headers={
 response=requests.get('https://movie.douban.com/top250',headers=headers)
 print(response.status_code)
 ```
-`BeautifulSoup`调用函数相当于一个**解析器**，可以将看上去复杂的 html 结构转变为一个**树形结构**，方便我们提取其中的信息。
+`requests` 拿到的只是 HTML 字符串，要从中提取信息还得靠 `BeautifulSoup`。它本质上是一个 HTML **解析器**，能把看上去杂乱的 HTML 字符串解析成一棵**树形结构**，让我们可以按标签名、属性、CSS 选择器等方式精确地定位元素。
 ```python
 import requests
 from bs4 import BeautifulSoup
@@ -71,10 +72,10 @@ headers={
 content=requests.get('https://movie.douban.com/top250',headers=headers).text
 soup=BeautifulSoup(content,"html.parser")
 print(soup.p)
-# 返回html中第一个p标签的内容
+# 返回 html 中第一个 p 标签的内容
 ```
 
-`find_all()`方法可以返回**所有匹配的标签**，这里爬取信息需要一定的技巧，通过**观察网页源代码**以及我们想要爬取的信息的**标签结构特点**（比如标签之间的嵌入关系等），来确定爬取的方法。
+`soup.p` 只能拿到第一个匹配的标签，而 `find_all()` 会返回**所有匹配的标签**。要从一堆 HTML 里准确提取目标信息，关键在于**先观察网页源代码**——分析目标信息的标签结构特点（标签类型、class 名、嵌套层级等），再据此选择合适的提取方式。
 ```python
 import requests
 from bs4 import BeautifulSoup
@@ -100,7 +101,7 @@ The Coming Woman: A ...
 The Boys in the ...
 ```
 
-#### 爬取豆瓣 Top 250 的电影名：
+#### 实战：爬取豆瓣 Top250 的电影名
 ```python
 import requests
 from bs4 import BeautifulSoup
@@ -128,7 +129,7 @@ for start_num in range(0,250,25):
 for start_num in range(0,250,25):
     response = requests.get(f"https://movie.douban.com/top250?start={start_num}", headers=headers)
 ```
-若是没有这个外层循环，则只能爬取Top 250 第一页中的 25 个，通过**观察每一页 URL 的变化**，发现每页的 URL 中只有 `start=` 后面的数字不同，所以可以通过循环来实现爬取所有页面的电影名。
+若没有这个外层循环，就只能爬取 Top250 第一页的 25 部电影。通过**观察每一页 URL 的变化**可以发现，URL 中只有 `start=` 后面的数字不同（每翻一页递增 25），因此可以通过循环来爬取所有页面的电影名。
 
 ```python
 all_titles = soup.find_all("span", attrs={"class": "title"})
@@ -153,9 +154,9 @@ for title in all_titles:
 ```
 而我们现在只需要中文电影名，所以可以通过判断电影名中是否包含 `/` 来进行过滤。
 
+### 调用 API
 
-
-### 调用API
+有些网站会直接开放数据接口（API），返回的不再是 HTML，而是**结构化的 JSON 数据**——这种情况下我们完全不需要 `BeautifulSoup`，用 `requests` 拿到响应后调用 `response.json()` 就能得到字典/列表，直接按键名取值即可。下面以 `wttr.in` 天气查询接口为例：
 
 ```python
 import requests
@@ -200,5 +201,240 @@ print (get_weather('南京'))
 南京当前天气：Clear，气温9摄氏度
 ```
 
+### 爬取动态渲染页面
 
+前面我们用 `requests` + `BeautifulSoup` 顺利爬取了豆瓣 Top250 和图书网站，但你会发现，**这套方法并不是万能的**。试着用同样的代码去爬取 B 站首页的视频列表、微博热搜、小红书笔记，或者任何一个由 React/Vue 构建的单页应用（SPA），你会拿到一份**几乎为空的 HTML 骨架**——你想要的内容根本不在源代码里。
+
+{%note info%}
+**根本原因：服务端渲染 vs 客户端渲染**
+
+| 渲染方式 | 数据在哪 | `requests` 能抓吗？ |
+|:--:|:--|:--:|
+| **SSR（服务端渲染）** | 数据直接写在返回的 HTML 里 | ✅ 能 |
+| **CSR（客户端渲染）** | HTML 只是空壳，数据由浏览器执行 JS 后通过 AJAX 二次请求拿到 | ❌ 不能 |
+
+豆瓣 Top250 是 SSR，所以一发请求就拿到完整页面；而 B 站、微博是 CSR，`requests` 拿到的只是 JS 还未执行的 HTML 外壳，自然什么都提取不到。
+{%endnote%}
+
+判断一个页面是不是 CSR 最简单的方法：右键「查看网页源代码」→ `Ctrl+F` 搜索页面上的一段具体文字，搜不到就是 CSR。下面我们以官方的 CSR 演示站 [quotes.toscrape.com/js/](http://quotes.toscrape.com/js/) 为例，演示三种解决方案。
+
+#### 用 `requests` 直接试一下（验证 CSR 问题）
+
+```python
+import requests
+from bs4 import BeautifulSoup
+
+headers = {"User-Agent": "Mozilla/5.0"}
+response = requests.get("http://quotes.toscrape.com/js/", headers=headers)
+soup = BeautifulSoup(response.text, "html.parser")
+quotes = soup.find_all("div", class_="quote")
+print(f"抓到的 quote 数量：{len(quotes)}")
+```
+```text
+抓到的 quote 数量：0
+```
+浏览器里明明能看到几十条名言，但代码却抓到 0 条——这就是典型的 CSR 页面。下面看看怎么解决。
+
+#### 方案一：抓包找接口（首选，效率最高）
+
+CSR 页面的数据本质上是一次 AJAX 请求拿到的 JSON。**既然数据本身就是结构化的 JSON，我们直接找到这个接口调用即可，没必要再解析 HTML**。
+
+操作方法：在目标页面按 `F12` → 切换到 **Network（网络）** 面板 → 筛选 **Fetch/XHR** → 刷新页面 → 逐个点开请求查看 **Response**，找到返回目标数据的那条。
+
+```python
+import requests
+
+# 这是 quotes.toscrape.com/js/ 在浏览器里实际调用的接口
+url = "http://quotes.toscrape.com/api/quotes"
+headers = {"User-Agent": "Mozilla/5.0"}
+params = {"page": 1}
+
+response = requests.get(url, headers=headers, params=params)
+data = response.json()   # 直接拿到 JSON，无需 BeautifulSoup
+
+for quote in data["quotes"]:
+    print(quote["text"][:50], "——", quote["author"]["name"])
+```
+```text
+“The world as we have created it is a process of o —— Albert Einstein
+“It is our choices, Harry, that show what we truly  —— J.K. Rowling
+“There are only two ways to live your life. One is  —— Albert Einstein
+...
+```
+关键点在 `response.json()`：返回的本身就是结构化字典/列表，可以直接通过键名索引取值，比解析 HTML 方便得多。
+
+{%note warning%}
+**实际项目里的坑**：真实的接口往往会校验 `Referer`、`Cookie`，甚至要求带 `sign`、`_signature` 这类由前端 JS 加密生成的签名参数。遇到加密签名时，要么逆向 JS 算法（成本高），要么直接放弃走接口方案，改用下面的浏览器自动化。
+{%endnote%}
+
+#### 方案二：Playwright（新项目首选的浏览器自动化）
+
+接口走不通时，就用**浏览器自动化**——让程序启动一个真实浏览器，等 JS 执行完再拿 HTML。Playwright 是微软开源的新一代工具，相比 Selenium，**API 更现代、自带浏览器内核、无需手动装驱动**。
+
+```bash
+pip install playwright
+playwright install     # 一次性下载 Chromium / Firefox / WebKit 三个内核
+```
+
+```python
+from playwright.sync_api import sync_playwright
+from bs4 import BeautifulSoup
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(headless=True)   # headless=False 可以看到浏览器窗口，方便调试
+    page = browser.new_page()
+    page.goto("http://quotes.toscrape.com/js/")
+
+    page.wait_for_selector(".quote")   # 关键：等 JS 把目标元素渲染出来
+
+    html = page.content()              # 拿到渲染完成后的完整 HTML
+    browser.close()
+
+soup = BeautifulSoup(html, "html.parser")
+for quote in soup.select(".quote"):
+    text = quote.select_one(".text").string
+    author = quote.select_one(".author").string
+    print(text[:40], "——", author)
+```
+```text
+“The world as we have created it is a process —— Albert Einstein
+“It is our choices, Harry, that show what —— J.K. Rowling
+“There are only two ways to live your lif —— Albert Einstein
+...
+```
+下面对关键代码进行解析：
+```python
+browser = p.chromium.launch(headless=True)
+```
+启动一个无头（不显示窗口）的 Chromium 浏览器。调试阶段可以改成 `headless=False`，肉眼看程序到底点到了哪里。
+
+```python
+page.wait_for_selector(".quote")
+```
+**这是和静态爬取最大的区别**：`requests.get` 拿到 HTML 时数据可能还没加载完，而 `wait_for_selector` 会阻塞当前线程，直到 `.quote` 这个元素真正出现在页面上才继续往下走，避免拿到空页面。
+
+```python
+html = page.content()
+```
+拿到 JS 渲染完后的最终 HTML，**接下来的解析流程就和静态页面完全一致了**——所以前面学过的 `BeautifulSoup`、`find_all`、`select` 在这里仍然适用。
+
+Playwright 还能轻松搞定滚动加载、点击翻页这类需要交互的场景：
+```python
+# 模拟点击「Next」按钮翻页
+page.click("css=.next > a")
+page.wait_for_selector(".quote")
+```
+
+#### 方案三：Selenium（经典方案，老项目兼容性好）
+
+Selenium 是浏览器自动化的元老，教程多、生态成熟，但**需要单独下载浏览器驱动（chromedriver）且版本必须匹配**，体验不如 Playwright 顺滑。维护老项目或要用 Selenium Grid 集群时才首选它。
+
+```bash
+pip install selenium
+```
+```python
+from selenium import webdriver
+from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support import expected_conditions as EC
+from bs4 import BeautifulSoup
+
+options = webdriver.ChromeOptions()
+options.add_argument("--headless")
+options.add_argument("--disable-blink-features=AutomationControlled")   # 隐藏自动化特征，绕过部分反爬
+
+driver = webdriver.Chrome(options=options)   # Selenium 4.6+ 内置 driver manager，无需手动装 chromedriver
+driver.get("http://quotes.toscrape.com/js/")
+
+WebDriverWait(driver, 10).until(   # 显式等待：最多 10 秒内等到目标元素出现
+    EC.presence_of_element_located((By.CSS_SELECTOR, ".quote"))
+)
+
+soup = BeautifulSoup(driver.page_source, "html.parser")
+for quote in soup.select(".quote"):
+    print(quote.select_one(".text").string[:40], "——", quote.select_one(".author").string)
+
+driver.quit()   # 别忘了关闭，否则浏览器进程会一直留在后台
+```
+```text
+“The world as we have created it is a process —— Albert Einstein
+“It is our choices, Harry, that show what —— J.K. Rowling
+...
+```
+
+#### 三种方案怎么选
+
+| 维度 | 找接口（`requests`） | Playwright | Selenium |
+|:--:|:--:|:--:|:--:|
+| **速度** | ⚡ 极快（毫秒级） | 秒级 | 秒级 |
+| **资源占用** | 极低 | 较高（启动浏览器） | 较高（启动浏览器） |
+| **开发难度** | 看接口是否加密 | 简单 | 简单 |
+| **抗风控能力** | 弱 | 强（真实浏览器） | 强（真实浏览器） |
+| **适用场景** | 数据量大的批量抓取 | 新项目首选 | 老项目维护 |
+
+**选型流程**：先用 `requests` 试一下 → 抓不到就看 F12 有没有现成可调的 API 接口 → 接口被加密就用 Playwright。除非维护老代码，否则不必再首选 Selenium。
+
+### 开源框架：MediaCrawler
+
+前面讲的都是从零开始写爬虫。但如果你的目标是**小红书、抖音、B 站、微博、知乎、贴吧、快手**这些主流社交平台，**完全不需要自己造轮子**——这些平台的接口签名算法极其复杂（JS 混淆 + 动态密钥 + 设备指纹），自己逆向可能要花几周。这时可以直接用社区已经做好的开源框架 [MediaCrawler](https://github.com/NanmiCoder/MediaCrawler)（截至 2026 年 7 月，43K+ Star）。
+
+{%note info%}
+**MediaCrawler 的核心思路**：用 Playwright 启动一个真实浏览器 → 手动扫码/短信登录 → **保留登录态后的浏览器上下文**，直接在里面执行 JS 表达式拿到签名参数 → 再用这些参数去调平台的真实接口。
+
+这种「**用登录态绕过 JS 逆向**」的设计是它最大的亮点——不需要破解任何加密算法，门槛极低，效果却和真人在浏览器里操作一模一样。
+{%endnote%}
+
+**支持的平台与功能**：
+
+| 平台 | 关键词搜索 | 指定帖子 ID | 二级评论 | 创作者主页 | 登录态缓存 | IP 代理池 |
+|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
+| 小红书 / 抖音 / 快手 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| B 站 / 微博 / 知乎 / 贴吧 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+数据可保存为 **CSV / JSON / JSONL / Excel / SQLite / MySQL** 任一格式。
+
+**安装与运行**：
+
+```bash
+# 1. 克隆仓库
+git clone https://github.com/NanmiCoder/MediaCrawler.git
+cd MediaCrawler
+
+# 2. 用 uv 安装依赖（推荐方式，uv 是目前最快的 Python 包管理工具）
+uv sync
+
+# 3. 以小红书为例：扫码登录 + 关键词搜索
+uv run main.py --platform xhs --lt qrcode --type search
+```
+命令参数含义：
+- `--platform xhs`：指定平台，`xhs`（小红书）/ `dy`（抖音）/ `ks`（快手）/ `bilibili` / `wb`（微博）/ `zh`（知乎）/ `tieba`
+- `--lt qrcode`：登录方式（`qrcode` 扫码 / `phone` 手机号 / `cookie` 直接粘贴 Cookie）
+- `--type search`：爬取类型（`search` 关键词搜索 / `detail` 指定帖子 ID / `creator` 指定创作者主页）
+
+具体的关键词、帖子 ID、是否爬评论等细节，都在 `config/base_config.py` 里配置，注释是中文的，按需修改即可。
+
+```python
+# config/base_config.py 部分关键配置示例
+KEYWORDS = "Python,爬虫"            # 搜索关键词（逗号分隔）
+ENABLE_GET_COMMENTS = True         # 是否爬取评论
+ENABLE_GET_SUB_COMMENTS = True     # 是否爬取二级评论
+CRAWLER_TYPE = "search"            # 与命令行 --type 一致
+SAVE_DATA_OPTION = "json"          # 数据保存格式：csv / json / db
+```
+
+{%note warning%}
+**几点重要提醒**：
+- MediaCrawler 默认使用 **CDP 模式**——连接你电脑上**已经打开并登录**的 Chrome 浏览器，复用现成的 Cookie 和登录态，进一步降低风控风险。使用前需要在 Chrome 地址栏访问 `chrome://inspect/#remote-debugging` 勾选「Allow remote debugging」
+- 项目作者**明确声明仅供学习研究**，禁止商业用途，使用时务必遵守目标平台的 robots 协议和当地法律法规
+- 这类项目迭代很快，平台风控也在持续升级，**遇到接口失效属正常现象**，关注仓库的 Issue 和 Release 跟进修复
+{%endnote%}
+
+### 爬虫礼仪与反爬
+
+无论用哪种方案，请务必遵守基本的爬虫礼仪：
+
+- **遵守 `robots.txt`**：访问 `网站域名/robots.txt` 查看对方允许/禁止抓取哪些路径
+- **控制请求频率**：加上 `time.sleep()`，避免对目标服务器造成压力（一般 1~3 秒一次较为安全）
+- **不抓取敏感数据**：个人隐私、登录态下的数据、付费内容等不要碰
+- **不商用/不滥用**：抓到的数据仅供学习研究，切勿用于商业用途或大量分发
 

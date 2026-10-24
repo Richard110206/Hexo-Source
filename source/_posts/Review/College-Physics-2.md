@@ -2,6 +2,8 @@
 title: College Physics 2
 date: 2025-09-02 21:11:58
 tags:
+  - Review
+  - College Physics
 archive: true
 math: true
 category: Review

@@ -3,6 +3,11 @@ title: Hello World！
 date: 2025-05-01 00:00:00
 index_img: https://raw.githubusercontent.com/Richard110206/blog-image/main/cover/hello-world.png
 description: My First Blogging Experience, A Complete Guide to Writing and Updating Posts!
+tags:
+  - Hexo
+  - Blogging
+categories:
+  - Other
 ---
 
 

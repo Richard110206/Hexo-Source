@@ -2,6 +2,8 @@
 title: QT Tutorial
 date: 2026-02-10 14:43:57
 tags:
+  - CPP
+  - Qt
 category: 
 - CPP
 category_bar: true

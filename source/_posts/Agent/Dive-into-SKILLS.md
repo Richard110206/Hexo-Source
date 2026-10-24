@@ -2,7 +2,11 @@
 title: Dive into SKILLS
 date: 2026-05-25 20:54:34
 tags:
+  - Agent
+  - SKILLS
 archive: true
+categories:
+  - Agent
 ---
 
 [MineIntel-Autoclaw](https://github.com/Richard110206/MineIntel-Autoclaw)

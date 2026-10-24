@@ -6,7 +6,11 @@
       "Bash(findstr:*)",
       "Bash(Get-NetTCPConnection -LocalPort 5000 -ErrorAction SilentlyContinue)",
       "Bash(git commit:*)",
-      "Bash(git push:*)"
+      "Bash(git push:*)",
+      "Bash(curl -s \"https://api.github.com/repos/Richard110206/LLM_API/contents\")",
+      "Read(//e/大二下活动/操作系统实验/OSLab/**)",
+      "Bash(python -c ' *)",
+      "Bash(awk '/^#### Lab5/,/^#### Lab6/' \"E:/Hexo-backup/source/_posts/Review/OSLab.md\")"
     ],
     "deny": [],
     "ask": []

@@ -2,6 +2,8 @@
 title: Database
 date: 2026-05-01 20:26:01
 tags:
+  - Review
+  - Database
 index_img: https://github.com/Richard110206/Blog-image/blob/main/cover/Database.png?raw=true
 math: true
 category: Review

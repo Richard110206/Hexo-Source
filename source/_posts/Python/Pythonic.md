@@ -1,8 +1,10 @@
 ---
 title: Pythonic
 date: 2025-11-12 14:41:45
-tags: [updating]
+tags: [Python, Pythonic, updating]
 archive: true
+categories:
+  - Python
 ---
 
 ![Why Your Code Isn’t Pythonic (And How to Fix It)](https://www.youtube.com/watch?v=bsU7AFjh4m8)

@@ -2,7 +2,10 @@
 title: Socialism with Chinese Characteristics for a New Era
 date: 2026-06-25 19:50:20
 tags:
+  - Review
 archive: true
+categories:
+  - Review
 ---
 
 # 习近平新时代中国特色社会主义思想 复习笔记

@@ -5,6 +5,8 @@ tags: [opencv,yolov5,object detection]
 index_img: https://raw.githubusercontent.com/Richard110206/blog-image/main/cover/From-OpenCV-to-YOLOv5-Object-Detection-from-Theory-to-Practice.png
 category_bar: true
 description: This article systematically examines the evolution of object detection technologies from traditional methods to deep learning.
+categories:
+  - Tutorial
 ---
 
  

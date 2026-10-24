@@ -2,6 +2,7 @@
 title: Basic Python Tutorial
 date: 2025-09-13 10:45:52
 tags:
+  - Python
 category: Python
 category_bar: true
 archive: true

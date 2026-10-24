@@ -2,6 +2,8 @@
 title: Operate System
 date: 2026-05-10 15:01:48
 tags:
+  - Review
+  - Operating System
 index_img: https://github.com/Richard110206/Blog-image/blob/main/cover/Operate%20System.png?raw=true
 math: true
 category: Review

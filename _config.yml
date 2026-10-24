@@ -91,7 +91,11 @@ pagination_dir: page
 ## include:/exclude: options only apply to the 'source/' folder
 include:
 exclude:
+# 跳过 AI 工具留在 source 里的会话状态目录（否则文件监听器会因锁文件变动报 ENOENT）
 ignore:
+  - '**/.mimosa/**'
+  - '**/.v2c/**'
+  - '**/.video_agent/**'
 
 # Extensions
 ## Plugins: https://hexo.io/plugins/

@@ -3,7 +3,11 @@ title: Economy and Society
 date: 2026-05-12 21:02:06
 description: Comprehensive study notes on economics and society with detailed exam analysis.
 tags:
+  - Review
+  - Economy and Society
 index_img: https://github.com/Richard110206/Blog-image/blob/main/cover/Economy%20and%20Society.png?raw=true
+categories:
+  - Review
 ---
 
 # 经济与社会：理解性记忆笔记

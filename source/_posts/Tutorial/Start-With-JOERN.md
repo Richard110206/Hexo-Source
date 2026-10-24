@@ -2,7 +2,11 @@
 title: Start With JOERN
 date: 2026-01-16 23:02:22
 tags:
+  - Joern
+  - Code Analysis
 archive: true
+categories:
+  - Tutorial
 ---
 
 
@@ -349,4 +353,340 @@ val res7: List[io.shiftleft.codepropertygraph.generated.nodes.File] = List(
   )
 )
 ```
+
+### 节点查询进阶
+
+&emsp;&emsp;Joern 的 CPG 是一个融合了 **AST（抽象语法树）、CFG（控制流图）、DDG（数据依赖图）、PDG（程序依赖图）、CG（调用图）** 的多层图结构。掌握不同节点类型的查询是开展深度分析的基础。
+
+{%note primary%}
+**为什么 CPG 比单一 IR 更好用？**
+传统静态分析往往要在 AST、CFG、DDG 之间来回切换，而 Joern 把它们压缩进同一张图，因此你可以在一行查询中混用「结构 + 控制流 + 数据流」三类语义。例如 `cpg.call.name("strcpy").inAst.isControlStructure` 就同时利用了 AST 和 CFG 两个维度。
+{%endnote%}
+
+#### 查询函数调用节点（Call）
+
+`cpg.call.l` 返回代码中所有函数调用节点，常用于排查危险函数、统计 API 使用情况：
+
+```bash
+joern> cpg.call.name.l
+val res8: List[String] = List(
+  <operator>.assignment, <operator>.lessThan, strcpy, operator.fieldAccess,
+  c_str, open, is_open, operator.logicalOr, read, std::ios_base::in, ...
+)
+```
+
+如果只关心用户代码中的「危险函数」，可以加上 `name` 过滤：
+
+```bash
+joern> cpg.call.name("strcpy|strcat|sprintf|gets|system|popen").l
+```
+
+{%note info%}
+**常用过滤写法**
+- `cpg.call.name("strcpy")` — 精确匹配
+- `cpg.call.name("strcpy.*")` — 正则前缀匹配
+- `cpg.call.nameNot("<operator>.*")` — 排除所有内部运算符，只看真实 API
+- `.lineNumber.l` — 只取行号
+- `.file.name.l` — 只取所在文件
+{%endnote%}
+
+#### 查询字面量、局部变量与类型
+
+```bash
+# 查询所有字符串字面量（常用于查找硬编码口令、URL、IP）
+joern> cpg.literal.code(".*\".*\".*").code.l
+
+# 列出所有局部变量
+joern> cpg.local.name.l
+
+# 列出所有用户自定义类型
+joern> cpg.typeDecl.name.l
+```
+
+例如，我们可以用一行查询快速发现代码里所有的「魔术字符串」：
+
+```bash
+joern> cpg.literal.where(_.code(".*\".*\"")).map(l => (l.lineNumber, l.code)).l
+```
+
+#### 查询 AST 子树（按方法/行号定位）
+
+```bash
+# 查看 main 函数完整 AST
+joern> cpg.method.name("main").ast.l
+
+# 查看第 167 行（strcpy 那一行）的 AST 节点
+joern> cpg.method.name("copyString").ast.isCall.lineNumber(167).l
+```
+
+### 漏洞模式检测实战
+
+&emsp;&emsp;Joern 真正强大的地方在于「**用一段查询表达一类漏洞**」。下面我们用同一份 C++ 代码，演示四类常见的检测场景。
+
+{%note warning%}
+**先理解「漏洞 ≠ 误报」**
+下列查询返回的是「**疑似风险点**」，是否真正可利用还需要结合可达性、约束条件人工确认。一个良好的工作流是：**模式匹配先粗筛 → 数据流再精筛 → 人工终审**。
+{%endnote%}
+
+#### 案例一：检测危险函数调用（缓冲区溢出风险点）
+
+`strcpy` 不检查长度，是经典的缓冲区溢出源头。我们可以这样定位：
+
+```bash
+joern> cpg.call.name("strcpy").map(c =>
+  (c.method.name, c.lineNumber, c.code, c.argument.code.l)
+).l
+```
+
+输出示例：
+```
+List((copyString, 167, strcpy(global_buf, input), List(global_buf, input)))
+```
+
+可以直接得出：**`copyString` 函数第 167 行调用了 `strcpy`，写入目标是 `global_buf`，数据来源是 `input` 参数**——这就是一个潜在溢出点。
+
+#### 案例二：检测空指针解引用
+
+示例代码中存在典型空指针解引用（`*null_ptr = 'a'`），我们可以通过「**赋值运算符的左侧为解引用操作**」来定位：
+
+```bash
+joern> cpg.call.name("<operator>.assignment")
+       .where(_.argument(1).isCall.name("<operator>.indirection"))
+       .map(c => (c.method.name, c.lineNumber, c.code)).l
+```
+
+如果想进一步追溯 `null_ptr` 是否真的可能为 `NULL`，可以结合数据流分析（见下一节）。
+
+#### 案例三：检测未检查返回值的文件操作
+
+`file.open()` 失败后必须检查 `is_open()`，我们可以反向查找「**调用了 open 但同函数内没有 is_open 判断**」的位置：
+
+```bash
+joern> cpg.call.name("open").whereNot(_.method.call.name("is_open"))
+       .map(c => (c.method.name, c.lineNumber)).l
+```
+
+#### 案例四：批量检测——使用 Joern 内置 Security Profile
+
+Joern 自带一个开箱即用的安全分析器 `run.securityprofile`，会对当前 CPG 跑一遍内置规则集：
+
+```bash
+joern> run.securityprofile
+```
+
+跑完后通过 `cpg.finding.l` 查看所有发现项：
+
+```bash
+joern> cpg.finding.map(f => (f.kinds.headOption, f.file.name.headOption, f.lineNumber)).l
+```
+
+### 数据流分析（Source → Sink）
+
+&emsp;&emsp;数据流分析是 Joern 的核心能力之一，用于回答「**污点数据能否从某处流到危险点**」这种典型安全问题。
+
+{%note info%}
+**核心三要素（污点分析模型）**
+- **Source（源）**：不可信数据进入程序的位置，如 `argv`、`read()`、`recv()`、配置文件读取等
+- **Sink（汇）**：危险操作发生的位置，如 `strcpy`、`system`、`sql.execute`、`free` 等
+- **Flow（流）**：数据从 Source 到 Sink 的传播路径，包括赋值、传参、运算等
+{%endnote%}
+
+#### 一个完整的污点分析示例
+
+针对示例代码，我们想知道：**`argv[1]`（外部输入）能否流到 `strcpy` 的第二个参数？** 如果能，就构成了一条「命令行参数 → 缓冲区溢出」的攻击链。
+
+```scala
+// 1. 定义 source：所有 main 函数的 argv 取下标操作
+val source = cpg.method.name("main").ast.isCall
+              .name("<operator>.indirectIndexAccess")
+              .where(_.argument(2).code("1"))
+
+// 2. 定义 sink：strcpy 的第二个参数
+val sink = cpg.call.name("strcpy").argument(2)
+
+// 3. 跑可达性分析
+sink.reachableByFlows(source).p
+```
+
+输出会以路径列表的形式给出，每一步都标注所在文件、行号和代码片段：
+
+```
+________________________________________________________________________________________
+| nodeType   | tracked | lineNumber | method      | file              | code                |
+|=======================================================================================|
+| Call       | argv[1] | 179        | main        | test_1/test_1.cpp | argv[ 1 ]           |
+| Call       | argv[1] | 179        | main        | test_1/test_1.cpp | copyString( argv[1] |
+| MethodRef | input   | 164        | copyString | test_1/test_1.cpp | void copyString(...)|
+| Call       | input   | 167        | copyString | test_1/test_1.cpp | strcpy(..., input)  |
+```
+
+这就完整还原了「`main` 接收 `argv[1]` → 传给 `copyString` → 落入 `strcpy` 写入 `global_buf`」的危险路径。
+
+{%note info%}
+**关键 API 速查**
+- `reachableBy(source)` — 返回 bool，能否到达
+- `reachableByFlows(source)` — 返回完整路径
+- `.p` / `.p-lg` — pretty-print，前者精简后者详细
+- `.l` — 转 List，方便后续 Scala 处理
+{%endnote%}
+
+### 控制流与调用图分析
+
+#### 调用图（Call Graph）：谁调用了危险函数？
+
+```bash
+# 查找所有直接调用 strcpy 的 caller
+joern> cpg.method.name("strcpy").caller.name.l
+# 反过来：strcpy 调用了什么（库函数链）
+joern> cpg.method.name("strcpy").callee.name.l
+```
+
+#### 控制流：定位 if/while 的条件分支
+
+```bash
+# 列出所有 if 分支的条件表达式
+joern> cpg.controlStructure.isIf.condition.code.l
+```
+
+示例代码会返回 `argc < 2`、`argc >= 3`、`argc == 4` 三个判断——结合前面的空指针解引用可以发现：`*null_ptr = 'a'` 仅在 `argc == 4` 时执行，这有助于评估漏洞的可达性。
+
+### 查询结果导出与脚本化
+
+&emsp;&emsp;交互式 REPL 适合探索，但实际工程中往往需要批量扫描、生成报告。Joern 提供了几种脚本化方式。
+
+{%note success%}
+**何时用哪种方式？**
+- **REPL**：探索阶段、临时调试、规则原型验证
+- **`.sc` 脚本 + `joern --script`**：CI/CD 流水线、批量扫描多个项目
+- **`joern-parse` + `joern-scan`**：复用官方规则库，做「一键体检」
+- **`importCpg`**：CPG 已生成、需要多次查询的大项目（节省前端解析时间）
+{%endnote%}
+
+#### 方式一：将查询写入 `.sc` 脚本，命令行批量执行
+
+在 `joern-cli/` 目录下新建 `scan.sc`：
+
+```scala
+// scan.sc
+@main def exec(inputPath: String) = {
+  loadCpg(inputPath)
+  val dangerous = cpg.call.name("strcpy|strcat|sprintf|gets|system|popen")
+    .map(c => Map(
+      "func"  -> c.method.name.headOption.getOrElse(""),
+      "line"  -> c.lineNumber.getOrElse(-1),
+      "code"  -> c.code,
+      "file"  -> c.file.name.headOption.getOrElse("")
+    )).l
+
+  import java.io.PrintWriter
+  new PrintWriter("report.json") {
+    write(ujson.write(dangerous, indent = 2))
+    close()
+  }
+  println(s"[+] Found ${dangerous.size} suspicious calls, saved to report.json")
+}
+```
+
+命令行执行：
+
+```bash
+./joern --script scan.sc --param inputPath=/mnt/e/test-project/test_1/
+```
+
+#### 方式二：使用 `joern-parse` + `joern-scan`
+
+```bash
+# 仅生成 CPG（不进入 REPL）
+./joern-parse /mnt/e/test-project/test_1/ --output cpg.bin
+
+# 用官方规则库扫描
+./joern-scan --cpg cpg.bin
+```
+
+`joern-scan` 自带一个**漏洞规则包**（位于 `joern-cli/joern-cli/src/main/resources/bundles`），可以直接复用。
+
+#### 方式三：交互式会话保存结果
+
+REPL 中可以直接用 Scala 写文件：
+
+```bash
+joern> import java.io._
+joern> val pw = new PrintWriter("findings.txt")
+joern> cpg.call.name("strcpy").foreach(c =>
+         pw.println(s"${c.file.name.headOption} : ${c.lineNumber} : ${c.code}"))
+joern> pw.close()
+```
+
+### 完整案例：仿真实 CVE 的检测脚本
+
+&emsp;&emsp;我们以「命令注入」为例，模拟一次真实漏洞挖掘。假设要找的漏洞模式是：**外部输入流向 `system/popen/exec*` 等命令执行函数**。我们可以写一段通用查询：
+
+```scala
+val sources = cpg.method.name("main").ast.isCall
+                .name("<operator>.indirectIndexAccess")  // argv[i]
+val sinks   = cpg.call.name("system|popen|execl.*|execv.*")
+
+val flows = sinks.reachableByFlows(sources).l
+println(s"[+] 命令注入路径数：${flows.size}")
+flows.foreach(_.p)
+```
+
+把这段代码套到任意 C/C++ 项目上，就能快速筛出一批疑似命令注入的位置，再人工复核即可。
+
+{%note primary%}
+**举一反三：替换 Source/Sink 即可复用模板**
+
+| 漏洞类型 | Source 示例 | Sink 示例 |
+| --- | --- | --- |
+| 命令注入 | `argv`、`getenv`、`fgets` | `system`、`popen`、`execl*` |
+| SQL 注入 | HTTP 参数、表单字段 | `mysql_query`、`sqlite_exec` |
+| 路径穿越 | 用户输入字符串 | `open`、`fopen`、`ifstream` 构造 |
+| 释放后使用 | `free(p)` 的实参 | 对 `p` 的后续解引用 |
+| 整数溢出 | `atoi`、`strtol` | 内存分配函数 `malloc`、`new[]` |
+{%endnote%}
+
+{%note info%}
+**Joern 官方维护的漏洞模式库（建议参考）**
+- [Queries](https://queries.joern.io/) — 在线漏洞查询库，覆盖 CWE-78/89/120/416 等常见类别
+- [joern-scan built-in bundles](https://github.com/joernio/joern/tree/main/joern-cli/joern-cli/src/main/resources/bundles) — 可直接复用的规则脚本
+{%endnote%}
+
+### 工作区与项目管理
+
+&emsp;&emsp;Joern 用 workspace 管理多个项目，常用命令如下：
+
+```bash
+# 查看当前 workspace 下所有已导入项目
+joern> workspace
+
+# 切换激活的项目
+joern> open("test_11")
+
+# 关闭但不删除
+joern> close("test_11")
+
+# 关闭并从磁盘删除（谨慎使用）
+joern> delete("test_11")
+
+# 保存对 CPG 的修改（添加 overlay 后建议执行）
+joern> save
+```
+
+每次 `importCode` 都会在 `~/joern/joern-cli/workspace/<projectName>/` 下生成 `cpg.bin`，再次进入时无需重新解析。
+
+{%note danger%}
+**`delete` 不可恢复！**
+`delete("xxx")` 会**同时关闭项目并删除磁盘上的 CPG 文件**，包括所有 overlay 和已保存的查询结果。生产环境请优先使用 `close`，确认无用再 `delete`。
+{%endnote%}
+
+### 常见问题与技巧
+
+{%note warning%}
+**踩坑速查表**
+1. **导入大项目 OOM**：先用 `c2cpg.sh -J-Xmx8g ...` 单独生成 CPG，再用 `importCpg` 加载，避免 REPL 内存压力。
+2. **路径含空格/中文**：Scala 字符串中需要转义，或使用三重引号 `"""/mnt/e/my project/"""`。
+3. **查询速度慢**：先用 `.name(...)`、`.lineNumber(...)` 等高选择性条件缩窄范围，再做 `.reachableByFlows`。
+4. **修改默认 JXmx**：编辑 `joern`/`joern.bat` 启动脚本里的 `JAVA_OPTS`。
+5. **多语言支持**：`importCode` 会自动识别语言；若识别失败可显式指定，如 `importCode("path/to/py", "python")`。
+{%endnote%}
 

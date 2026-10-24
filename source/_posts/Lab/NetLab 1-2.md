@@ -2,7 +2,11 @@
 title: NetLab 2
 date: 2026-05-25 20:44:15
 tags:
+  - Computer Network
+  - Lab
 archive: true
+categories:
+  - Lab
 ---
 
 ## Windows 常用网络命令

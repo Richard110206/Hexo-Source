@@ -2,8 +2,12 @@
 title: Dynamic Programming
 date: 2025-09-20 20:51:04
 tags:
+  - Algorithm
+  - Dynamic Programming
 archive: true
 math: true
+categories:
+  - Algorithm
 ---
  
 

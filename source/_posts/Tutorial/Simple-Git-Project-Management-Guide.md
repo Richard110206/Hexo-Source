@@ -233,6 +233,470 @@ git push -f origin main
 
 `Git`也会提供相应的二分历史记录查找！
 
+## Git Bundle：离线传输与无权限协作
+
+`Git` 的分布式设计让每个仓库都是完整的，但仓库之间的同步通常依赖网络（push / fetch）。当网络不存在或权限不足时——隔离内网、无 push 权限的贡献者、U 盘摆渡、离线备份——`git bundle` 提供了官方的离线传输方案：**把 refs 和打包后的对象装进一个文件，对方可以像对待远程仓库一样 clone / fetch 它**。
+
+前文已介绍 Git 的基本操作、快照模型与分支，本节补充这块离线场景下的知识。文中所有命令与输出均在 Git 2.52 上实际验证。
+
+### 1、Git Bundle 是什么
+
+**Git Bundle 是一个单文件归档，同时携带"引用（refs）"和这些引用背后"打包的对象（packfile）"**。它可以被 `git clone`、`git fetch`、`git pull` 直接当作远程仓库使用。
+
+几个关键认识：
+
+1. **`.bundle` 文件的本质**：一段人类可读的文本头部 + 一个二进制 packfile。头部声明"我有哪些 ref、我假定你已有哪几个提交"，packfile 部分则是标准的 Git 对象包。它不是通用压缩格式，Git 之外的解压工具无法读取。
+
+2. **能保存什么**：分支与标签指向的 commit / tree / blob / tag 对象，即**完整的提交历史和每一次提交的精确内容**。相应地，它**不保存**：工作区文件、暂存区、`config`（含 remote 定义）、hooks、`.gitignore` 规则本身、LFS 大文件内容、子模块仓库本体。
+
+3. **与 ZIP 的区别**：ZIP 只是某一时刻工作目录的普通压缩，没有版本概念；bundle 是"版本库的切片"，保留 DAG 结构、提交者身份、时间戳、签名，接收方合并时与网络 fetch 完全等价。
+
+4. **与仓库的关系**：可以把 bundle 理解为一个**只读的、单文件的迷你远程仓库**。它不能被直接 commit 或 push，但可以从中 fetch；接收方的 `merge` / `cherry-pick` / `rebase` 照常工作。
+
+5. **典型场景**：
+   - 无 push 权限的贡献者向维护者交付提交（第 4 小节的主角）；
+   - 物理隔离网络之间的代码摆渡（U 盘 / 光盘）；
+   - 离线环境初始化仓库：先传 bundle，再 `git clone <bundle>`；
+   - 单文件备份：定期 `--all` 打包整个仓库的引用可达历史；
+   - 慢速链路下的提速分发（Git ≥ 2.38 实验性的 `git clone --bundle-uri=<url>` 即基于此）。
+
+### 2、底层原理
+
+> 前置知识：前文《快照》《关联快照》两节已介绍 Git 快照模型（blob / tree / commit 与提交 DAG），此处直接使用。
+
+#### 2.1 一个 bundle 的真实字节结构
+
+下面是实验中一个增量 bundle 的文本头部（`head -n 4 a-work.bundle` 的真实输出）：
+
+```text
+# v2 git bundle
+-43425d8bda43987a3fed8f06abe5f58456157f52 init: base commit
+01138fb2bd367f4686c641ae11e57c1e8dd592ff refs/heads/main
+
+```
+
+格式如下（v2，由 Git 官方 `git-bundle(5)` 文档定义）：
+
+```text
+a-work.bundle
+├── # v2 git bundle               # 签名与版本
+├── -<sha> <oneline>              # 前置依赖（Prerequisites，可选，可多行）
+├── <sha> <refname>               # 引用列表（refs）
+├── （空行，头部结束）
+└── packfile 二进制数据            # 对象包，占据文件其余全部
+```
+
+- 签名行固定为 `# v2 git bundle`；使用 SHA-256 仓库或对象过滤时会生成 `# v3 git bundle`，v3 在签名后多出 `@object-format=sha256`、`@filter=...` 等能力行；
+- **前置依赖行以 `-` 开头**：表示"接收方必须已经拥有该对象"，注释部分是打包时该提交的一行摘要；
+- **引用行**：与 `git ls-remote` 的输出同构，是 bundle 对外暴露的"广播"；
+- 空行之后全部是 packfile 字节流。
+
+#### 2.2 对象如何保存：bundle 就是"固化的一次 fetch 会话"
+
+回忆网络传输时发生的事情：服务端广播自己的 refs，客户端声明自己有哪些提交（have），服务端据此算出**缺失对象集合**，打成一个 packfile 发过来。
+
+`git bundle create` 做的是同一件事，只是把结果冻结成文件：
+
+1. 参数被原样交给 `git rev-list` 语义解释（所以一切 rev-list 语法——分支名、`A..B` 范围、`--all`、`--since`——都可用）；
+2. 正向引用可达、负向引用不可达的对象集合被 `git pack-objects` 压缩成**一个** packfile；
+3. 被排除在外的历史边界上的提交被写入头部，成为前置依赖。
+
+因此：**blob、tree、commit 在 bundle 中以 packfile 压缩格式原样存放，字节不变，SHA 不变**。`git bundle unbundle` / `git fetch <bundle>` 时由 `git index-pack` 解包入库——与网络 fetch 的收包路径完全相同。
+
+#### 2.3 为什么 bundle 能"无损保留"提交历史
+
+因为 Git 对象是**内容寻址**的：commit 对象的内容包含了父提交 SHA、作者、提交者、时间戳、提交信息，以及指向根 tree 的指针。bundle 传输的是对象本身而不是"补丁描述"，所以接收方拿到的提交 SHA 与发送方完全一致：
+
+- `git log` 看到的作者 / 提交者 / 时间戳 / GPG 签名全部一致；
+- `git merge-base`、`git cherry-pick`、`git rebase` 可以直接工作，就像刚执行过一次 `git fetch`；
+- 这也是 bundle 与 `format-patch` 的本质区别：后者传输的是"如何重建提交的说明"，接收方重新生成提交，SHA 会改变（详见第 6 小节对比）。
+
+#### 2.4 完整 bundle 与增量 bundle
+
+区别只在一处：**头部是否存在前置依赖行**。
+
+用前文的实验仓库示意（沿用《关联快照》中的 `o <-- o` 提交图记法）：
+
+```text
+完整 bundle：git bundle create full.bundle main
+    [43425d8] <-- [2150e85] <-- [01138fb]      三个提交全部打包，无前置依赖
+
+增量 bundle：git bundle create incr.bundle origin/main..main
+    (43425d8) <-- [2150e85] <-- [01138fb]      只打包后两个提交
+      ↑
+      前置依赖：接收方仓库必须已拥有此提交
+
+记法：[x] 打包进 bundle；(x) 前置依赖，接收方需自备
+```
+
+- `git bundle create full.bundle main`：打包 `main` 可达的**全部**对象。无前置依赖（`git bundle verify` 会提示 `The bundle records a complete history.`），拿到任何机器都能直接 clone；
+- `git bundle create incr.bundle origin/main..main`：只打包 `origin/main` 不包含、而 `main` 新增的对象。`origin/main` 的 tip 成为前置依赖，**接收方必须已拥有该提交**。
+
+一个直观的体积感受（本实验仓库）：2 个提交的增量 bundle 约 0.4 KB，包含全部引用的完整 bundle 约 1.2 KB——packfile 压缩 + 增量裁剪使 bundle 通常远小于 `.git` 目录。
+
+#### 2.5 前置依赖（Prerequisites）的含义
+
+前置依赖行声明的是契约：**"我假定你的仓库里已经有这些提交；否则我的 packfile 对你不完整"**。`git bundle verify` 在接收方仓库中逐个检查这些 SHA 是否存在，缺失则拒绝并报错：
+
+```text
+error: Repository lacks these prerequisite commits:
+error: 43425d8bda43987a3fed8f06abe5f58456157f52
+```
+
+注意它检查的是**对象存在性**（按 SHA），与对方把这些提交放在哪个分支、哪个 ref 上无关。这解释了第 5 小节"增量 bundle 可移植性"问题的根源。
+
+### 3、常用命令
+
+#### 3.1 `git bundle create` —— 打包
+
+```bash
+git bundle create [-q | --quiet | --progress] [--version=<version>] <file> <git-rev-list-args>
+```
+
+- **功能**：按 rev-list 参数选定对象与引用，写入单文件；
+- **参数要点**：
+  - `<git-rev-list-args>` 支持 rev-list 全部语法：`main`（整个分支）、`A..B`（范围）、`v1.0`（tag）、`--all`（全部引用，含 `refs/remotes/*` 与 `HEAD`）、`--since="2 weeks"` 等；
+  - `-q` 抑制进度输出；
+- **执行结果**：交互终端中显示 `Enumerating objects … / Counting objects … / Writing objects …` 进度（与 push/fetch 打包时相同，源自 `pack-objects`）；重定向或脚本环境下**静默完成、无任何输出**（实测 Git 2.52），成功与否只能靠退出码与后续 `verify` 确认；
+- **使用场景**：见第 1 小节场景列表；
+- **注意事项**：
+  - 同名文件会被**静默覆盖**（已实测）；
+  - 只打 tag 的 bundle（如 `git bundle create v.bundle v1.0`）**无法直接被 `git clone` 检出**——clone 需要一个 `refs/heads/*` 分支来确定 HEAD，实测报 `fatal: your current branch 'main' does not have any commits yet`。tag-only bundle 应通过 `git fetch` 导入（见 3.6）；
+  - `--all` 会把 `refs/remotes/origin/*`、`HEAD` 一并写入，通常无害；若只想传本地分支，显式列出分支名。
+
+#### 3.2 `git bundle verify` —— 验证
+
+```bash
+git bundle verify [-q | --quiet] <file>
+```
+
+- **功能**：检查 bundle 格式合法，且**当前仓库**拥有全部前置依赖；
+- **必须在仓库内执行**（它要查的是"当前仓库是否满足依赖"）；
+- **执行结果**（依赖满足）：
+
+  ```text
+  The bundle contains this ref:
+  01138fb2bd367f4686c641ae11e57c1e8dd592ff refs/heads/main
+  The bundle requires this ref:
+  43425d8bda43987a3fed8f06abe5f58456157f52
+  The bundle uses this hash algorithm: sha1
+  a-work.bundle is okay
+  ```
+
+  依赖缺失时输出 `Repository lacks these prerequisite commits` 并以非零码退出；
+- **使用场景**：接收方在导入前的第一道工序；
+- **注意事项**：它只验证依赖存在性，**不预测合并是否冲突**，也不修改仓库。
+
+#### 3.3 `git bundle list-heads` —— 列出引用
+
+```bash
+git bundle list-heads <file> [<refname>…]
+```
+
+- **功能**：列出 bundle 中的引用，语义与 `git ls-remote` 相同；只读文件头部，**无需在仓库中执行**（已实测）；
+- **执行结果**：
+
+  ```text
+  01138fb2bd367f4686c641ae11e57c1e8dd592ff refs/heads/main
+  ```
+
+- **使用场景**：导入前确认"对方到底传了哪些分支 / tag"。
+
+#### 3.4 `git bundle unbundle` —— 解包
+
+```bash
+git bundle unbundle <file>
+```
+
+- **功能**：把对象交给 `git index-pack` 存入仓库，然后**打印**（而非创建）bundle 中的引用，格式同 `git fetch` 写往 `FETCH_HEAD` 的内容；
+- **执行结果**（实测）：
+
+  ```text
+  fa4dffa073bb0f2a256082d3c230d5036976ae19 refs/heads/main
+  ```
+
+- **使用场景**：只想要对象入库、引用自己按需处理的场景；
+- **注意事项**：**它不创建任何分支 / tag / 远程跟踪 ref**。日常导入应优先用 `git fetch <file> <refspec>`（3.6），unbundle 属于底层操作。
+
+#### 3.5 `git clone <bundle>` —— 从 bundle 克隆
+
+```bash
+git clone <file> [目录名]
+git clone repo.bundle restored
+```
+
+- **功能**：把 bundle 当作远程仓库完成首次克隆；
+- **执行结果**：与普通 clone 一致，历史完整恢复（实测 `git log` 与源仓库一致）；
+- **注意事项**（重要）：
+  - **bundle 中需要有 `refs/heads/*` 分支**才能确定检出目标（tag-only 会失败，见 3.1）；
+  - clone 后 `origin` 会被指向 **bundle 文件路径**（实测 `git remote -v` 显示 `... complete.bundle (fetch)`）。接入真实远程前需要改指：
+
+    ```bash
+    git remote set-url origin git@github.com:用户名/仓库名.git
+    ```
+
+  - 只有完整 bundle 适合作为 clone 源；增量 bundle 因前置依赖通常无法独立克隆。
+
+#### 3.6 `git fetch <bundle>` —— 从 bundle 增量导入（最常用）
+
+```bash
+git fetch <file> <refspec>
+git fetch a-work.bundle main:alice-main          # bundle 的 main → 本地分支 alice-main
+git fetch a-work.bundle 'refs/heads/*:refs/remotes/alice/*'   # 通配导入为远程跟踪分支
+git pull a-work.bundle main                      # fetch + merge，一步到位
+```
+
+- **功能**：像从远程 fetch 一样导入对象并按 refspec 建立引用，是**更新已有仓库**的标准姿势；
+- **执行结果**（实测）：
+
+  ```text
+  From ../a-work.bundle
+   * [new branch]      main       -> alice-main
+  ```
+
+- **注意事项**：
+  - 若 bundle 头部没有 `HEAD` 引用，**不带 refspec 的裸 `git fetch <bundle>` 会失败**（实测：`fatal: couldn't find remote ref HEAD`），因此养成显式写 refspec 的习惯；
+  - tag-only bundle 用 `git fetch v1.0.bundle 'refs/tags/*:refs/tags/*'` 导入（实测成功）。
+
+### 4、实战：开发者 A → 开发者 B 的离线协作
+
+场景：A、B 共同开发一个 GitHub 项目。A 已 clone、已 commit，但**没有 push 权限**；B 有 push 权限，负责把 A 的成果合入并推送。全程可用 U 盘 / 邮件附件 / 网盘中转 `.bundle` 文件。
+
+全流程总览：
+
+```text
+【A 打包】 git log origin/main..main 确认提交
+        → git bundle create a-work.bundle origin/main..main
+        → git bundle verify / list-heads 自检
+        │
+        │  .bundle 文件经 U 盘 / 邮件 / 网盘物理传输
+        ▼
+【B 导入】 git bundle verify a-work.bundle      前置依赖是否满足
+        → git fetch a-work.bundle main:alice-main
+        → merge-base / diff 检查提交关系
+        → merge 或 cherry-pick 合入 main
+        → git push --dry-run origin main 预演确认
+        → git push origin main
+```
+
+#### 4.1 开发者 A：打包交付
+
+**① 确认自己的提交**——先同步远程引用，再看本地领先多少：
+
+```bash
+git fetch origin                 # 无 push 权限不影响 fetch
+git status -sb                   # 输出 ## main...origin/main [ahead 2]
+git log --oneline origin/main..main   # 列出待交付的提交
+```
+
+实测输出：
+
+```text
+## main...origin/main [ahead 2]
+01138fb feat: update app.txt
+2150e85 feat: add app.txt
+```
+
+**② 生成 bundle**。两种取法：
+
+```bash
+# 增量：只含 origin/main 之后的新提交（推荐，体积最小）
+git bundle create a-work.bundle origin/main..main
+
+# 完整：含 main 全部历史（首次交付或对方仓库状态不明时更稳妥）
+git bundle create a-work.bundle main
+```
+
+**③ 发送前自检**：
+
+```bash
+git bundle verify a-work.bundle      # 应输出 "... is okay"
+git bundle list-heads a-work.bundle  # 确认引用与预期一致
+```
+
+**④ 发送**：bundle 是普通单文件，U 盘、邮件附件、内网共享皆可。建议文件名带上作者与日期（`alice-2026-10-10.bundle`），多轮交付时不易混淆。
+
+#### 4.2 开发者 B：验证、导入、合并、推送
+
+**① 验证**（必须在 B 自己的仓库中执行）：
+
+```bash
+cd 项目目录
+git bundle verify /path/to/a-work.bundle
+```
+
+若报 `Repository lacks these prerequisite commits`，说明 B 的仓库缺少 bundle 假设的基线——先 `git fetch origin` 更新；仍失败则请 A 改发完整 bundle（`git bundle create x.bundle main`）。
+
+**② 查看包含的提交**：
+
+```bash
+git bundle list-heads /path/to/a-work.bundle
+```
+
+**③ 导入到独立分支**——刻意**不直接动 main**，给检查留出空间：
+
+```bash
+git fetch /path/to/a-work.bundle main:alice-main
+```
+
+**④ 检查分支与提交关系**：
+
+```bash
+git log --oneline --graph --all          # 直观查看 alice-main 与 main 的关系
+git merge-base main alice-main           # 共同祖先；等于 main 的 tip 则可快进
+git log --oneline main..alice-main       # A 比我多的提交
+git diff main...alice-main               # A 的净改动（三点 diff：自共同祖先起）
+```
+
+实测的分叉视图（B 的 main 在 base，alice-main 领先两个提交）：
+
+```text
+* 01138fb (alice-main) feat: update app.txt
+* 2150e85 feat: add app.txt
+* 43425d8 (HEAD -> main, origin/main) init: base commit
+```
+
+**⑤ 合并或 cherry-pick**：
+
+```bash
+# 方式一：整体合并（保留 A 的提交 SHA 与顺序）
+git checkout main
+git merge --no-ff alice-main -m "merge: Alice's offline work"
+
+# 方式二：只挑部分提交（SHA 可从 git log main..alice-main 获得）
+git cherry-pick <sha1> <sha2>
+```
+
+`merge` 保留 A 的原始 SHA 与作者身份；`cherry-pick` 灵活但会生成新 SHA（作者保留，提交者变为 B）。
+
+**⑥ 推送到 GitHub**：
+
+```bash
+git push --dry-run origin main    # 先预演：确认只有预期提交将被上传
+git log --oneline origin/main..main   # 逐条核对即将推送的提交
+git push origin main
+```
+
+实测推送输出：
+
+```text
+To .../origin.git
+   43425d8..01138fb  main -> main
+```
+
+推送后可清理临时引用：`git branch -D alice-main`。
+
+#### 4.3 三个安全问题
+
+**如何确保不覆盖 B 已有的工作？**
+`merge` / `cherry-pick` / `fetch` 本身都是只增不改的操作，真正的风险只在 push。规程：改动只进入 `alice-main` 临时分支 → 在 main 上以 merge 方式合入（冲突当场解决，历史双方都保留）→ push 前用 `--dry-run` 与 `git log origin/main..main` 双重核对。绝不在协作仓库上使用 `git push -f`。
+
+**如何避免错误地推送分支？**
+永远使用**显式 refspec**（`git push origin main`），不依赖 `push.default` 的隐式行为；多分支仓库中先 `git log origin/main..main` 看清"将要推什么"。若确需覆盖远端（例如 B 本地做过 rebase），用 `git push --force-with-lease origin main`，它在远端被他人更新过时拒绝执行，是强制推送的安全形态。
+
+**A、B 的提交历史分叉了怎么办？**
+分叉指 B 的 main 已含 A 没有的提交，同时 A 的 bundle 又基于旧基线。实测场景与处理：
+
+```bash
+git fetch a2.bundle main:from-a
+git log --oneline --graph --all     # 观察到两条分叉线
+git merge-base main from-a          # 共同祖先停在旧 base（如 43425d8）
+```
+
+实测图形：
+
+```text
+* f4a9217 (from-a) feat: A's work on old base
+| * 1657300 (HEAD -> main) feat: B's own work
+| * fa4dffa fix: improve app.txt
+|/
+* 43425d8 init: base commit
+```
+
+两种收敛方式：
+
+```bash
+# 方式一：merge —— 产生合并提交，双方 SHA 均保留（推荐，实测通过）
+git merge --no-ff from-a -m "merge: A's bundle work"
+
+# 方式二：rebase —— 把 A 的提交重放到 B 的 main 顶端，历史线性但 A 的 SHA 改写
+git rebase main from-a && git merge --ff-only main   # 在 from-a 分支上操作
+```
+
+选择依据：这些提交尚未出现在 GitHub 上、SHA 没有被他人引用，两种方式都安全；若追求可追溯用 merge，追求线性历史用 rebase。冲突处理与日常 merge / rebase 完全一致。
+
+### 5、进阶用法
+
+**1. 完整 bundle（备份 / 全新环境初始化）**
+
+```bash
+git bundle create repo.bundle --all    # 全部引用（分支 + tag + HEAD + 远程跟踪 ref）
+git bundle create main.bundle main     # 仅 main 的全部历史，无前置依赖
+```
+
+无前置依赖的 bundle 可在任何机器 `git clone`，这是它适合做备份单元的原因。
+
+**2. 增量 bundle（多轮离线交付）**
+
+```bash
+git fetch origin                        # 先更新基准，避免打包过期的范围
+git bundle create incr.bundle origin/main..main
+```
+
+下一轮交付前，A 应先 `git fetch origin` 拿到 B 已合入的结果，新的增量范围才不会越来越臃肿（实测第二轮 bundle 仅含新提交，依赖指向 A 刚 fetch 到的 `origin/main`）。
+
+**3. 指定分支或 tag**
+
+```bash
+git bundle create f.bundle feature-x v2.0        # 一个分支 + 一个 tag
+git bundle create f.bundle refs/heads/feature-x  # 用完整 ref 名更精确
+```
+
+**4. 只传特定范围的提交**
+
+```bash
+git bundle create r.bundle main~5..main          # 最近 5 个提交
+git bundle create r.bundle 43425d8..main         # 按共同祖先 SHA
+git bundle create r.bundle --since="2.weeks" main  # 按时间（rev-list 语义）
+```
+
+范围端点中被排除一侧的 tip 会自动成为前置依赖。
+
+**5. 用 bundle 更新已有仓库**
+就是 3.6 的 fetch / pull：`git fetch new.bundle main:alice-main`。也可以把 bundle 注册成固定 remote（文件路径可作 URL）：`git remote add offline /path/x.bundle`，之后 `git fetch offline`——换新 bundle 时覆盖同一路径文件即可。
+
+**6. 验证前置依赖**
+`git bundle verify <file>` 是唯一权威手段：依赖满足时列出 `requires this ref` 并输出 `is okay`；不满足时点名缺失的提交并以非零码退出。批量归档场景应在接收端脚本里以退出码做闸门。
+
+**7. 为什么增量 bundle 不能保证在任意仓库使用？**
+前置依赖按 **SHA** 匹配。以下接收方都会验证失败：浅克隆（`--depth`，历史被截断）、经历过 rebase / filter-branch / reclone 的仓库（SHA 已改写）、或干脆是另一个项目。这不是 bug 而是契约——依赖行的存在就是声明"只保证在拥有这些提交的仓库中可用"。补救：请发送方扩大范围（如直接 `main` 全量）或改发完整 bundle。
+
+### 6、与 Patch / Archive / ZIP 的对比
+
+| 维度 | Git Bundle | Git Patch（format-patch / am） | Git Archive | ZIP / tar |
+|------|-----------|-------------------------------|-------------|-----------|
+| 保存的内容 | refs + packfile（对象库切片） | 提交的差异文本（邮件格式） | 某次提交的目录内容 | 任意文件的字节压缩 |
+| 含提交历史 | ✅ 完整 DAG | ⚠️ 提交信息保留，但按"重放"重建 | ❌ 仅单个快照 | ❌ 无版本概念 |
+| 保留提交身份 | ✅ SHA、作者、提交者、签名逐位一致 | ⚠️ 作者保留，提交者与 SHA 改变 | ❌ | ❌ |
+| 离线传输 | ✅ 单文件，U 盘 / 邮件 | ✅ 纯文本，可直接贴邮件正文 | ✅ | ✅ |
+| 可恢复仓库 | ✅ clone / fetch 即得完整仓库 | ⚠️ 逐个 am 重建，无分支 / ref 语义 | ❌ 只能得到工作区 | ❌ |
+| 增量传输 | ✅ 范围语法原生支持 | ✅ 每提交一个补丁 | ❌ | ❌ |
+| 典型场景 | 无权限 / 隔离网络交付、单文件备份 | 邮件列表工作流（如内核）、逐提交评审 | 发布源码快照 | 日常文件压缩 |
+
+经验法则：**要"仓库对仓库"的等价传输用 bundle；要"人对人"的逐提交评审用 patch；要给别人编译用 archive/zip。**
+
+### 7、边界与注意事项
+
+1. **未 commit 的修改**：不包含。bundle 只打包 refs 可达的对象；工作区与暂存区的改动尚不是对象。交付前先 commit，或用 `git stash` / `git diff` 另行处理。
+2. **`.gitignore` 忽略的文件**：不包含。忽略规则使这些文件从未被跟踪、不存在于对象库中；`.gitignore` 文件本身若被跟踪则会随历史打包。
+3. **Git LFS 对象**：**内容不包含**。LFS 在仓库里只存指针文件（普通 blob，会进 bundle），真实大文件在 LFS 存储服务或 `.git/lfs/objects` 中。离线场景需发送方 `git lfs fetch --all` 后另行打包 `.git/lfs/objects`，接收方解包到对应位置。
+4. **Submodule**：父仓库中的 gitlink（子模块的 commit SHA 记录）会随 tree 对象打包，但**子模块仓库的对象不包含在 bundle 里**。离线接收方无法仅凭父仓库 bundle 还原子模块，需单独为每个子模块制 bundle，或联机执行 `git submodule update --init`。
+5. **远程仓库权限配置**：不包含。remote 定义、凭据、分支保护、hooks、`config` 都留在各自仓库中；bundle 只是数据 + 引用。clone 自 bundle 的仓库需自行 `git remote set-url origin <真实地址>`。
+6. **GitHub Issues / Pull Requests**：不包含。它们存储在 GitHub 的数据库而非 Git 对象库，任何 Git 层面的传输（push、bundle、patch）都不会带走；需要迁移时应使用 GitHub 的导出工具。
+7. **是否适合长期备份**：适合作为**定期全量**备份——`git bundle create backup.bundle --all` 产出的单文件可离线存放、可随时 clone 复活整个仓库。但要注意：bundle 只含 refs 可达对象（悬空提交、被删分支、`refs/stash` 这类特殊 ref 之外的状态不保证）；增量 bundle 链必须**按序保存、一个不缺**，且依赖 SHA 永不改变。稳妥策略是"增量日常 + 每隔一段时间一个独立完整的全量点"。
+
+**参考**：[git-bundle(1) 官方文档](https://git-scm.com/docs/git-bundle) · [Git Book — Bundle 传输协议与 packfile 内部机制](https://git-scm.com/book/en/v2/Git-Internals-Packfiles)
+
 ## 总结
 至此，你学会了如何通过 `Git` 管理项目的版本历史，最终将项目代码推送到 `GitHub`。整个过程包括了从初始化仓库、添加文件、提交文件到推送到远程仓库的完整步骤。通过这些操作，你便已经具备了基本的版本控制能力。
 

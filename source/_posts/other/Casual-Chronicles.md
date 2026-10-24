@@ -1,8 +1,10 @@
 ---
 title: Casual Chronicles
 date: 2025-08-13 22:25:15
-tags: [updating]
+tags: [Life, updating]
 archive: true
+categories:
+  - Other
 ---
 
 # Casual Chronicles （生活杂谈）

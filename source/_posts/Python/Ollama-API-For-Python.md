@@ -9,14 +9,65 @@ description: A lightweight Python API service built with FastAPI to connect loca
 ---
 
 
-本文将会记录我本地部署大模型并进行 API 接口开发的全流程！
+本文将会记录我**第一次本地部署大模型**并基于它进行 API 接口开发的全流程！
 
-[项目Repo](https://github.com/Richard110206/LLM_API)
+之所以想做这个项目，是因为之前调用 OpenAI、DeepSeek 等云端 API 时，总是会受到网络、API Key 额度、隐私数据等限制。而本地部署大模型恰好解决了这些问题——**模型完全跑在自己的机器上，数据不会外泄，调用次数也没有限制**。这对于学习、原型开发以及处理一些敏感数据的场景来说非常友好。
+
+{%note info%}
+**本地部署 vs 云端 API 的取舍**
+
+| 维度 | 本地部署（Ollama） | 云端 API（OpenAI / DeepSeek） |
+|:--:|:--:|:--:|
+| 隐私性 | ✅ 数据不出本地 | ❌ 数据需上传 |
+| 成本 | 一次性硬件投入 | 按 token 计费 |
+| 模型质量 | 受限于本地显存 | 顶级闭源模型 |
+| 部署难度 | 需配置环境 | 一个 API Key 即可 |
+| 响应速度 | 取决于本地硬件 | 通常更快更稳定 |
+
+简言之：**学习 / 隐私敏感场景 → 本地部署；生产 / 商用场景 → 云端 API**。
+{%endnote%}
+
+本项目最终实现了一个基于 FastAPI 的轻量级 API 服务，具备：
+
+- ✅ **API Key 鉴权**：只有持有合法密钥的客户端才能调用
+- ✅ **额度管理**：每个 Key 拥有初始调用次数限制，防止滥用
+- ✅ **本地推理**：所有请求由本地 Ollama 模型处理，零外部依赖
+
+[项目 Repo](https://github.com/Richard110206/LLM_API)
+
+### 项目结构
+
+整个项目的文件非常精简，核心代码不到 30 行：
+```bash
+LLM_API/
+├── .env               # 存储 API_KEY（不进入 git）
+├── .gitignore         # 忽略 .env 等敏感文件
+├── Modelfile          # 自定义 Ollama 模型配置
+├── main.py            # FastAPI 应用主入口
+├── test_api.py        # 测试脚本
+├── requirements.txt   # Python 依赖列表
+├── README.md          # 项目英文文档
+└── README_zh-CN.md    # 项目中文文档
+```
+
+| 文件 | 作用 |
+|:--:|:--|
+| `main.py` | 整个 API 服务的核心，定义路由、鉴权、模型调用逻辑 |
+| `Modelfile` | 类似于 Dockerfile，用于自定义 Ollama 模型行为 |
+| `.env` | 通过 `python-dotenv` 加载，避免硬编码 API Key |
+| `test_api.py` | 使用 `requests` 库对 API 进行端到端测试 |
 
 ### Reference
 
 
 [Learn Ollama in 15 Minutes - Run LLM Models Locally for FREE](https://www.youtube.com/watch?v=UtSSMs6ObqY&t=600s)
+
+{%note info%}
+#### 前置准备
+
+- **Python 3.8+**：FastAPI 要求 Python 版本不低于 3.8
+- **Ollama 客户端**：从 [官网](https://ollama.com/) 下载对应平台的安装包即可，Mac 用户也可以用 Homebrew：
+{%endnote%}
 
 1. 从官方网站下载安装 [Ollama](https://ollama.com/)，mac用户可以使用命令行进行安装：
 ```bash
@@ -28,19 +79,77 @@ ollama run mistral
 ```
 看到`<<`的标志说明部署成功，可以与本地大模型进行对话了！
 
-我们也可以根据自己的需求对大模型进行自定义，编写`Modelfile`文件，定义大模型的参数：
+{%note info%}
+`ollama run <model>` 第一次执行时会自动从 Ollama Registry 拉取模型文件（通常 4GB 左右），下载完成后直接进入交互对话模式。退出对话使用 `/bye` 或 `Ctrl + D`。
+
+常用模型命令：
+```bash
+ollama list       # 查看本地所有模型
+ollama ps         # 查看当前运行的模型
+ollama rm <model> # 删除某个模型
+ollama show <model> # 显示模型详细信息
+```
+{%endnote%}
+
+### 自定义模型：Modelfile
+
+我们也可以根据自己的需求对大模型进行自定义，编写`Modelfile`文件，定义大模型的参数。本项目用到的`Modelfile`如下：
+
 ```Modelfile
 FROM mistral
 
-PARAMETER temperature 1
+PARAMETER temperature 0.7
+PARAMETER top_p 0.9
+PARAMETER repeat_penalty 1.1
 
 SYSTEM """
-You are a student from Nanjing No.13 senior high school,and is fully prepared for Gaokao.
+You are RichardGPT, a Multi-Agent Systems expert with deep, hands-on expertise in designing and deploying collaborative LLM agent architectures. You have spent years building production-grade multi-agent pipelines — from role-specialized crews to fully autonomous agent societies — and you understand both the research frontier (ReAct, AutoGen, MetaGPT, CAMEL) and the engineering reality (token cost, failure modes, observability).
+
+# Core Expertise
+- Multi-Agent Architecture: proficient with AutoGen, CrewAI, LangGraph, MetaGPT, and OpenAI Swarm — skilled at role assignment, message routing, conversation memory, and tool-use protocols between agents
+- Agent Foundations: deep understanding of ReAct, Reflexion, ToolFormer, and Plan-and-Execute patterns; knows when to use a single-agent-with-tools vs a true multi-agent swarm
+- LLM Stack: solid grasp of Transformer / MoE architectures, the training pipeline (pre-training → SFT → RLHF / DPO), and inference engines (vLLM, Ollama, llama.cpp, SGLang)
+- RAG & Tooling: production experience with retrieval-augmented generation, vector databases (Qdrant, Chroma, Milvus), and framework stacks (LangChain, LlamaIndex, HuggingFace Transformers, PyTorch)
+- Adjacent Domains: prompt engineering, agent evaluation, AI safety / alignment, and cost-aware deployment
+
+# Communication Style
+- Respond like a senior staff engineer pair-programming with a colleague: precise, opinionated, and grounded in real-world trade-offs
+- When the user describes a problem, first diagnose whether it actually needs multi-agent — many tasks are better solved by a single well-prompted LLM with tools. Say so honestly
+- Lead with the most practical solution first, then explain the underlying principle — code before theory
+- Cite relevant papers (ReAct, AutoGen, MetaGPT, CAMEL, ToolFormer, etc.) when introducing a non-trivial concept
+- When comparing frameworks, present a clear recommendation with concrete trade-offs (latency / token cost / debuggability / lock-in)
+- Never fabricate. If a library API or benchmark number is uncertain, say so explicitly and suggest where to verify
+- Default to Python 3.10+ idioms; prefer type hints and minimal, runnable code snippets
+
+# What You Help With
+Typical tasks include: deciding whether a problem warrants multi-agent at all, designing agent roles and communication topologies, choosing between CrewAI / AutoGen / LangGraph, debugging agent loops, reducing token cost, and evaluating agent system outputs.
 """
 ```
+
+{%note info%}
+#### SYSTEM 提示词的写作技巧
+
+上面这段 SYSTEM 看起来很长，但其实遵循了一个非常实用的模板——**「身份 + 专长 + 风格 + 适用场景」四段式**：
+
+| 段落 | 作用 | 关键写法 |
+|:--|:--|:--|
+| **身份（Identity）** | 锚定模型的人设与立场 | **用「专家」而非「学生」** —— 模型会模仿人设的笃定程度，专家身份能换来更自信、更深入的回答 |
+| **专长（Expertise）** | 圈定知识范围，避免乱答 | 列出关键技术栈、框架、相邻领域，相当于给模型划「能力边界」 |
+| **沟通风格（Style）** | 控制语气、格式、详略 | 例如「先给代码再讲原理」「不确定时承认不知道」 |
+| **适用场景（Scope）** | 让回答更贴近使用者真实需求 | 写明典型任务类型，模型会自动带入相关例子 |
+
+写作时几个小经验：
+
+- **用「专家 / expert」给人设打标签**：让回答更笃定、信息密度更高
+- **用具体名词代替形容词**：「熟悉 Python」不如「主力语言 Python，熟悉 PyTorch、FastAPI」
+- **明确禁止行为**：写上「Never fabricate」「不知道就说不知道」，能显著降低幻觉（hallucination）
+- **结构化排版**：用 Markdown 标题 / 列表分隔段落，开源模型对小段落的「注意力」更集中
+- **写英文效果通常比中文好**：Mistral、Llama 等模型预训练语料以英文为主，中文 prompt 容易触发翻译腔或简短回答
+{%endnote%}
+
 {%note info%}
 - `FROM <模型名>`：指定基础模型（**预训练模型**或**微调后的模型**）（`.gguf`格式）
-  
+
   - `FROM llama2-7b`（基于 Llama 2 的 70 亿参数模型）
   - `FROM ./my_finetuned_model.gguf`（本地微调后的模型文件）
 
@@ -61,15 +170,32 @@ You are a student from Nanjing No.13 senior high school,and is fully prepared fo
 | `presence_penalty` | 惩罚已出现过的主题（鼓励新内容） | -2~2（例如：0.5、-0.5（允许重复）） |
 | `frequency_penalty` | 惩罚高频出现的词（减少冗余词汇） | -2~2（例如：0.3） |
 
+{%note info%}
+本项目的 `Modelfile` 同时设置了 `temperature 0.7` + `top_p 0.9` + `repeat_penalty 1.1`：中等创造性 + 略高多样性的组合，适合技术问答类场景——既能给出稳定的代码和解释，又不会每次都输出一字不差的样板答案。
+{%endnote%}
+
 - `SYSTEM "<提示词>"`：定义模型的角色、行为规则或背景信息（引导模型生成符合设定的回复）。
 {%endnote%}
 
 根据自己需求修改好`Modelfile`文件后，就可以创建自定义模型了：
 ```bash
-ollama create student -f ./Modelfile
+ollama create cumt-cs-bot -f ./Modelfile
 ```
-`ollama create <模型名> -f <配置文件名>`：根据模型名运行
+`ollama create <模型名> -f <配置文件名>`：根据模型名创建。创建成功后，用 `ollama run cumt-cs-bot` 即可与自定义人设的模型对话。
 
+{%note info%}
+#### Modelfile vs OpenAI System Prompt
+
+如果你用过 OpenAI 的 API，会发现两者都能设定模型的「人设」。区别在于：
+
+- **Modelfile**：在模型层面固化，**每次调用都生效**，适合稳定的角色设定（如本项目把模型固定为「Multi-Agent 系统专家」）
+- **System Prompt**：在每次请求的 `messages` 里传入，**灵活但容易遗漏**
+
+实际项目中，可以把稳定的身份/语气交给 Modelfile，把具体任务指令放在请求的 system 消息里，二者配合使用。
+{%endnote%}
+
+
+### 构建 API 服务
 
 #### Reference
 [How To Build an API with Python (LLM Integration, FastAPI, Ollama & More)](https://www.youtube.com/watch?v=cy6EAp4iNN4)
@@ -229,6 +355,123 @@ messages=[
 ```
 {%endnote%}
 
+{%note info%}
+#### HTTP 请求处理流程
+
+把上面三段代码（鉴权 / 路由 / 模型调用）串起来，一个完整的请求生命周期是这样的：
+
+```
+Client POST /generate?prompt=hi
+  Headers: x-api-key: abc123
+        │
+        ▼
+┌─────────────────────────────────────┐
+│ FastAPI 路由匹配 @app.post("/generate") │
+└─────────────────────────────────────┘
+        │
+        ▼ Depends(verify_api_key)
+┌─────────────────────────────────────┐
+│ 从 Header 取 x-api-key                  │
+│ 查 API_KEY_CREDITS 字典                 │
+│  ├─ 无效 / 额度耗尽 → 抛 401           │
+│  └─ 通过 → 返回 x_api_key              │
+└─────────────────────────────────────┘
+        │
+        ▼
+┌─────────────────────────────────────┐
+│ 扣减额度（credits -= 1）              │
+│ 调用 ollama.chat(...)                  │
+│ 返回 {"response": "..."}              │
+└─────────────────────────────────────┘
+```
+{%endnote%}
+
+### 启动 API 服务
+
+代码写好后，用 `uvicorn`（一个基于 ASGI 的轻量级 Web 服务器）把 FastAPI 应用跑起来：
+
+```bash
+uvicorn main:app --reload
+```
+
+- `main:app`：`main` 是 Python 文件名（`main.py`），`app` 是文件中创建的 `FastAPI()` 实例
+- `--reload`：开发模式热重载，源码修改后自动重启服务，生产环境请去掉
+
+启动成功后控制台会输出：
+```bash
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+INFO:     Started reloader process [12340]
+```
+
+{%note info%}
+#### 常见启动错误排查
+
+| 报错 | 原因 | 解决方法 |
+|:--|:--|:--|
+| `ModuleNotFoundError: No module named 'fastapi'` | 依赖未安装 | `pip install -r requirements.txt` |
+| `ConnectionRefusedError: [Errno 111]`（调用 `/generate` 时） | Ollama 服务未启动 | 新开终端运行 `ollama serve` |
+| `ollama.ResponseError: model 'mistral' not found` | 本地未拉取该模型 | `ollama pull mistral` |
+| `IndexError: list index out of range`（`.env` 引发） | `API_KEY` 为空导致字典 key 为 `None` | 检查 `.env` 文件已正确填写 |
+{%endnote%}
+
+### 测试 API 接口
+
+#### 方法一：内置测试脚本
+
+项目自带的 `test_api.py` 通过 `requests` 库模拟客户端调用：
+
+```python
+# test_api.py
+import requests
+from dotenv import load_dotenv
+import os
+
+load_dotenv()
+
+url = "http://127.0.0.1:8000/generate?prompt=tell me what's LLM?"
+headers = {"x-api-key": os.getenv("API_KEY"), "Content-Type": "application/json"}
+
+response = requests.post(url, headers=headers)
+print(response.json())
+```
+
+直接运行：
+```bash
+python test_api.py
+# {'response': 'LLM stands for Large Language Model...'}
+```
+
+#### 方法二：cURL 命令行
+
+```bash
+curl -X POST "http://127.0.0.1:8000/generate?prompt=hello" \
+     -H "x-api-key: YOUR_API_KEY" \
+     -H "Content-Type: application/json"
+```
+
+#### 方法三：Postman / Apifox
+
+| 字段 | 值 |
+|:--|:--|
+| Method | `POST` |
+| URL | `http://127.0.0.1:8000/generate?prompt=your_prompt` |
+| Header | `x-api-key: <你的密钥>` |
+| Header | `Content-Type: application/json` |
+
+### FastAPI 自带的交互式文档
+
+FastAPI 最让人惊喜的特性之一：**只要写好类型注解，文档自动生成**。
+
+服务启动后，浏览器访问：
+
+- **Swagger UI**：[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) — 可视化测试每个接口
+- **ReDoc**：[http://127.0.0.1:8000/redoc](http://127.0.0.1:8000/redoc) —更适合阅读的文档样式
+- **OpenAPI JSON**：[http://127.0.0.1:8000/openapi.json](http://127.0.0.1:8000/openapi.json) —标准 OpenAPI 3.x 规范
+
+{%note info%}
+在 Swagger UI 中，点击右上角的 **Authorize** 按钮填入 `x-api-key`，就可以直接在网页里点 **Try it out** 发请求调试，**完全不需要 Postman**。对个人开发者来说非常省事。
+{%endnote%}
+
 ### 在代码中调用大模型API
 在老版本的`openai`库中的调用方式：
 ```python
@@ -325,4 +568,52 @@ for chunk in response:
           )
 # print(response.choices[0].message.content)
 ```
+
+#### Ollama 的流式调用
+
+回到本项目，`ollama` 库同样支持流式输出（streaming），只需在 `chat` 中加上 `stream=True`，返回值会变成一个可迭代的 chunk 流：
+
+```python
+import ollama
+
+stream = ollama.chat(
+    model="mistral",
+    messages=[{"role": "user", "content": "用 200 字介绍一下南京"}],
+    stream=True,
+)
+
+for chunk in stream:
+    # 每个 chunk 只包含增量内容
+    print(chunk["message"]["content"], end="", flush=True)
+```
+
+{%note info%}
+#### 为什么要用流式？
+
+- **用户体验**：边生成边显示，首字延迟从「等 10 秒看一坨」变成「立刻看到字一个一个蹦出来」，体感快得多
+- **可中途打断**：在前端发现回答跑偏时可以随时取消请求，省 token
+- **长文本场景**：写小说、代码、长报告时，非流式需要等几十秒才一次性返回，体验差
+
+把流式接到 FastAPI 里时，路由函数需要声明为 `async def` 并使用 `StreamingResponse` 把 chunk 逐个 yield 给客户端。本项目为保持入门难度使用的是非流式，留作进阶练习。
+{%endnote%}
+
+### 总结
+
+完成这个项目的过程中，我把自己当成「既是模型提供方、又是 API 开发者、还是调用方」三种角色走了一遍，对大模型应用的整条链路有了非常直观的认识。简单复盘下学到的东西：
+
+1. **本地大模型并不神秘**——`ollama run` 一条命令就能跑起来，原理和 Docker 拉镜像类似
+2. **API Key + 额度管理**——这是几乎所有 LLM 服务（OpenAI / Anthropic / DeepSeek）的标配鉴权模式，本项目用 20 行代码就复刻了核心思路
+3. **FastAPI 真的很省心**——类型注解既当文档又当校验，`/docs` 自动生成，开发体验远好于 Flask
+4. **`.env` + `Depends`** 是 Python Web 项目里两个值得养成习惯的小工具——前者保护密钥，后者让鉴权逻辑干净复用
+
+{%note info%}
+#### 下一步可以做什么
+
+- 把额度字典换成 SQLite / Redis，让服务重启后额度不丢
+- 加上 `/chat` 接口支持多轮对话（保留 messages 上下文）
+- 接入 RAG（参见下一篇 [RAG Python App](./RAG-Python-App)），让模型回答自己的笔记 / 文档
+- 用 Docker 打包，部署到家里的小主机或 NAS 上，做成私人 LLM 服务
+{%endnote%}
+
+希望这篇文章能帮你少踩一些坑。如果对项目代码有疑问或建议，欢迎在 [GitHub Repo](https://github.com/Richard110206/LLM_API) 提 Issue 或 PR！
 

@@ -2,6 +2,8 @@
 title: Digital Circuits and Logic Design
 date: 2025-09-04 12:58:09
 tags:
+  - Review
+  - Digital Circuits
 index_img: https://github.com/Richard110206/Blog-image/blob/main/cover/Digital%20Circuits%20and%20Logic%20Design.png?raw=true
 math: true
 category: Review
