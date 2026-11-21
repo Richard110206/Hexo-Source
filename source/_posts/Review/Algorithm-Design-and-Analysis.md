@@ -9,7 +9,7 @@ categories:
 archive: true
 ---
 
-> 本文整理《算法设计与分析》第 1 章（算法概述）与第 2 章（递归与分治策略），按"知识点 + 典型题目 + 解决方案"组织，重点难点使用 Hexo `note` 标签标注；后续章节（贪心、回溯、分支限界等）也将整理进本篇。动态规划内容较多、单独成篇，见 [Algorithm Design and Analysis: Dynamic Programming](/2026/10/23/Review/Algorithm-Design-and-Analysis-DP/)。
+> 本文整理《算法设计与分析》第 1 章（算法概述）与第 2 章（递归与分治策略），按"知识点 + 典型题目 + 解决方案"组织，重点难点使用 Hexo `note` 标签标注。动态规划内容较多、单独成篇，见 [Algorithm Design and Analysis: Dynamic Programming](/2026/10/23/Review/Algorithm-Design-and-Analysis-DP/)；第 5、6 章（回溯法与分支限界法）见 [Algorithm Design and Analysis: Backtracking and Branch-and-Bound](/2026/11/13/Review/Algorithm-Design-and-Analysis-Backtracking-BnB/)。
 
 ---
 
